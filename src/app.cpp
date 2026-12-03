@@ -325,6 +325,27 @@ void App::ApplyStartupState(int nCmdShow) {
     }
     ShowWindow(hwnd_, show);
     if (show != SW_HIDE) { UpdateWindow(hwnd_); }
+    WarnConflictedCopies();
+}
+
+// Once, at startup: a Dropbox "conflicted copy" in the data folder holds what
+// one PC saved while another's save won, and StockTool never reads it, so say
+// so until the user has merged and deleted it.
+void App::WarnConflictedCopies() {
+    if (dataFolder_.empty()) { return; }
+    constexpr size_t kMaxShown = 8;
+    std::array<std::wstring, kMaxShown> names{};
+    const size_t n = FindConflictedCopies(dataFolder_, names.data(), names.size());
+    if (n == 0) { return; }
+    std::wstring text = L"Dropbox has kept " + std::to_wstring(n) +
+        (n == 1 ? L" conflicted copy" : L" conflicted copies") + L" in StockTool's data folder,\n" + dataFolder_ +
+        L"\n\n";
+    for (size_t i = 0; i < n; ++i) { text += L"    " + names[i] + L"\n"; }
+    text += L"\nTwo PCs saved at the same moment, and whatever is only in a copy is not shown here: "
+            L"StockTool reads only stocktool.cfg and portfolio-history.csv. Compare each copy with that "
+            L"file, carry across anything missing (or File > Reload config after editing it), then delete the copy.";
+    SetStatus(L"Conflicted copies in the data folder: see " + dataFolder_);
+    MessageBoxW(hwnd_, text.c_str(), L"StockTool", MB_ICONWARNING | MB_OK);
 }
 
 int App::Run() {

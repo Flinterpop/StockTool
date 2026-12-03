@@ -122,6 +122,12 @@ std::wstring ConfigPathIn(const std::wstring& folder);
 // to overwrite a stocktool.cfg already there.
 bool CopyConfigToFolder(const std::wstring& from, const std::wstring& toFolder, std::wstring& err);
 
+// Dropbox's "conflicted copy" files of the config or the portfolio history in
+// `folder` (e.g. "stocktool (PC's conflicted copy 2026-12-03).cfg"): what one
+// PC saved while another's save won. Writes up to `max` file names (no folder)
+// to `out` and returns how many.
+size_t FindConflictedCopies(const std::wstring& folder, std::wstring* out, size_t max);
+
 // Last-write time of `path` (0 when it cannot be read just now).
 uint64_t FileStamp(const std::wstring& path);
 

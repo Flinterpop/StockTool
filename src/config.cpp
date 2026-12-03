@@ -380,6 +380,40 @@ bool CopyConfigToFolder(const std::wstring& from, const std::wstring& toFolder, 
     return true;
 }
 
+size_t FindConflictedCopies(const std::wstring& folder, std::wstring* out, size_t max) {
+    assert(!folder.empty());
+    assert(out != nullptr || max == 0);
+    struct Kind { const wchar_t* stem; const wchar_t* ext; };
+    constexpr Kind kKinds[] = { { L"stocktool (", L".cfg" }, { L"portfolio-history (", L".csv" } };
+    const bool sep = folder.back() == L'\\' || folder.back() == L'/';
+    const std::wstring pattern = folder + (sep ? L"" : L"\\") + L"*conflicted copy*";
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) { return 0; }
+    size_t count = 0;
+    constexpr size_t kMaxEntries = 1000;   // a folder of ours holds a handful
+    for (size_t guard = 0; guard < kMaxEntries && count < max; ++guard) {
+        const std::wstring name = fd.cFileName;
+        for (const Kind& k : kKinds) {
+            const size_t stem = wcslen(k.stem);
+            const size_t ext  = wcslen(k.ext);
+            const bool match = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 &&
+                               name.size() > stem + ext &&
+                               _wcsnicmp(name.c_str(), k.stem, stem) == 0 &&
+                               _wcsicmp(name.c_str() + name.size() - ext, k.ext) == 0;
+            if (match) {
+                out[count] = name;
+                ++count;
+                break;
+            }
+        }
+        if (!FindNextFileW(h, &fd)) { break; }
+    }
+    FindClose(h);
+    assert(count <= max);
+    return count;
+}
+
 uint64_t FileStamp(const std::wstring& path) {
     WIN32_FILE_ATTRIBUTE_DATA data{};
     if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) { return 0; }

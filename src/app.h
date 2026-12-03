@@ -122,6 +122,7 @@ private:
     void SwitchConfigFile(const std::wstring& path, const std::wstring& folder);
     void RememberConfigStamp();
     void OnWatchConfig();                       // reloads after a change from another PC
+    void WarnConflictedCopies();                // at startup: Dropbox conflicted copies in the data folder
     // How many optional lines the portfolio strip needs (income, realised, cash),
     // so the layout and the painter always agree on its height.
     static size_t PortfolioExtraLines(const Portfolio& p);

@@ -2,7 +2,7 @@
 
 [![Release][release-badge]][release-latest]
 
-[release-badge]: https://img.shields.io/badge/release-v0.11.0-blue
+[release-badge]: https://img.shields.io/badge/release-v0.11.1-blue
 [release-latest]: https://github.com/Flinterpop/StockTool/releases/latest
 
 *Last updated: 3 Dec 2026*
@@ -82,7 +82,7 @@ data_folder=D:\Dropbox\Apps\StockTool
 - A change made on another PC (or by hand) shows up within a few seconds, without **Reload cfg**: the file is looked at every 3 seconds while a dialog is not open.
 - If the folder has no config at startup (a drive not there, Dropbox not running), StockTool says so and offers **Retry**, or **Cancel** to use this PC's own config for that session. Nothing is created in the folder.
 - **File > Use this PC's config** goes back to this PC's own file, with the watch lists it had when the data folder was chosen; the data folder's config is left as it is.
-- Two PCs running at once both write into the one file. Holdings, alerts, transactions and settings are written key by key, so changes to different tickers both survive. Adding, removing or reordering tickers rewrites the list from what this PC shows, so give a change from the other PC a few seconds to arrive first. If both save in the same moment Dropbox keeps a "conflicted copy" beside the file, and StockTool does not read it.
+- Two PCs running at once both write into the one file. Holdings, alerts, transactions and settings are written key by key, so changes to different tickers both survive. Adding, removing or reordering tickers rewrites the list from what this PC shows, so give a change from the other PC a few seconds to arrive first. If both save in the same moment Dropbox keeps a "conflicted copy" beside the file (`stocktool (<PC>'s conflicted copy <date>).cfg`, or the same for `portfolio-history.csv`). StockTool never reads one, but at startup it lists any it finds in a warning: compare each with the real file, carry across what is missing, then delete it. The check is made only at startup, not while running.
 
 - Symbols use Yahoo Finance notation: `.TO` for TSX, `.V` for TSX Venture, bare symbol for NYSE/Nasdaq; class shares use a dash (`BRK-B`, `RCI-B.TO`). Canadian **mutual funds** are not listed under their fund codes (`TDB902` finds nothing) — search by name in the Add dialog and pick the fund; the symbol is a Morningstar-style ID such as `0P000071WA.TO` (TD Canadian Index – e, i.e. TDB900). Funds have a daily NAV only, so intraday ranges are empty and volume/open/high/low show `-`.
 - Up to 32 symbols per list, up to 8 lists. The order in a `[stocks...]` section is the list order (Ticker > Move up/down rewrites the section). Holdings, alerts, currency overrides and transactions are keyed by symbol and shared by every list that contains it. When a symbol has transactions they take precedence over its `[holdings]` line: shares and average cost are computed from the buys and sells.
@@ -97,7 +97,7 @@ cmake --preset default
 cmake --build --preset release      # or: --preset debug
 build\Release\StockTool.exe
 build\Release\stocktool_tests.exe   # Catch2 unit tests
-ISCC.exe /DAppVersion=0.11.0 installer\StockTool.iss   # -> installer\Output\StockTool-0.11.0-setup.exe
+ISCC.exe /DAppVersion=0.11.1 installer\StockTool.iss   # -> installer\Output\StockTool-0.11.1-setup.exe
 ```
 
 The build uses `/W4 /WX /permissive-` and the static CRT (vcpkg `x64-windows-static`), so the exe has no VC++ redistributable dependency. The first build seeds `stocktool.cfg` next to the exe; later builds leave it alone, because the app writes holdings, alerts and window state back into it. The UI-free parts (config, parsers, indicators, formatting, chart geometry, themes) are a static library (`stocktool_core`) shared by the app and the tests.

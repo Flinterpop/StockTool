@@ -480,3 +480,31 @@ TEST_CASE("data folder: pointer round-trips and the copy leaves the per-PC secti
     CHECK(WriteDataFolder(local.path, L"", err));
     CHECK(ReadDataFolder(local.path).empty());
 }
+
+TEST_CASE("data folder: Dropbox conflicted copies are found, other files are not") {
+    TempIni anchor;
+    const std::wstring folder = anchor.path + L".dir";
+    REQUIRE(CreateDirectoryW(folder.c_str(), nullptr));
+    const wchar_t* files[] = {
+        L"stocktool.cfg",                                                  // the real one
+        L"stocktool (REVISION-PC's conflicted copy 2026-12-03).cfg",       // found
+        L"portfolio-history (LEGION-BG's conflicted copy 2026-12-04).csv", // found
+        L"notes (X's conflicted copy 2026-12-03).md",                      // someone else's file
+        L"stocktool (X's conflicted copy 2026-12-03).cfg.bak",             // not a .cfg
+    };
+    for (const wchar_t* f : files) {
+        std::ofstream(folder + L"\\" + f) << "x";
+    }
+    std::array<std::wstring, 8> found{};
+    REQUIRE(FindConflictedCopies(folder, found.data(), found.size()) == 2);
+    const bool cfgFirst = found[0].rfind(L"stocktool (", 0) == 0;
+    CHECK(found[cfgFirst ? 0 : 1] == L"stocktool (REVISION-PC's conflicted copy 2026-12-03).cfg");
+    CHECK(found[cfgFirst ? 1 : 0] == L"portfolio-history (LEGION-BG's conflicted copy 2026-12-04).csv");
+    CHECK(FindConflictedCopies(folder, found.data(), 1) == 1);          // capped
+    CHECK(FindConflictedCopies(folder + L"\\nope", found.data(), found.size()) == 0);
+
+    for (const wchar_t* f : files) {
+        DeleteFileW((folder + L"\\" + f).c_str());
+    }
+    CHECK(RemoveDirectoryW(folder.c_str()));
+}
