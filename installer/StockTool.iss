@@ -1,10 +1,11 @@
 ; Inno Setup script for StockTool.
-; Build:  ISCC.exe /DAppVersion=0.10.0 installer\StockTool.iss
+; Build:  ISCC.exe /DAppVersion=0.11.0 installer\StockTool.iss
 ; Output: installer\Output\StockTool-<version>-setup.exe
 ;
 ; Installs to Program Files (per-machine) with Start-menu and optional
-; desktop shortcuts. The app keeps its config in %APPDATA%\StockTool when
-; its own folder is not writable, so nothing user-specific lands here.
+; desktop shortcuts. An installed copy keeps its config in
+; %ProgramData%\StockTool (machine-wide; created here with Users modify), and
+; moves one left in %APPDATA%\StockTool by an older version there on first run.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -32,7 +33,6 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
-PrivilegesRequiredOverridesAllowed=dialog
 LicenseFile=
 SetupIconFile={#RepoRoot}\src\StockTool.ico
 VersionInfoVersion={#AppVersion}
@@ -44,6 +44,11 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "startup"; Description: "Start {#AppName} when I sign in"; GroupDescription: "Startup:"; Flags: unchecked
+
+[Dirs]
+; Every user of the machine shares one config; without Users modify only the
+; first to run the app could save. Left in place on uninstall.
+Name: "{commonappdata}\{#AppName}"; Permissions: users-modify; Flags: uninsneveruninstall
 
 [Files]
 ; Only build output and documentation are packaged. No config file: the app

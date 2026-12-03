@@ -441,3 +441,42 @@ TEST_CASE("portfolio_currency and news template are read") {
     ini.Write("[settings]\r\nnews_url_template=https://x/no-placeholder\r\n[stocks]\r\nA=A\r\n");
     CHECK_FALSE(LoadConfig(ini.path, L"", cfg, err));
 }
+
+TEST_CASE("data folder: pointer round-trips and the copy leaves the per-PC sections behind") {
+    TempIni local;
+    local.Write("[settings]\r\ntheme=dark\r\n[stocks]\r\nRY.TO=Royal Bank\r\n"
+                "[holdings]\r\nRY.TO=10,100\r\n[state]\r\nselected=RY.TO\r\n");
+    std::wstring err;
+    CHECK(ReadDataFolder(local.path).empty());
+    REQUIRE(WriteDataFolder(local.path, L"C:\\Some Folder\\", err));
+    CHECK(ReadDataFolder(local.path) == L"C:\\Some Folder");   // trailing separator dropped
+    CHECK(ConfigPathIn(L"C:\\Some Folder") == L"C:\\Some Folder\\stocktool.cfg");
+    CHECK(ConfigPathIn(L"C:\\") == L"C:\\stocktool.cfg");
+
+    // A scratch folder beside the temp file.
+    const std::wstring folder = local.path + L".dir";
+    REQUIRE(CreateDirectoryW(folder.c_str(), nullptr));
+    const std::wstring shared = ConfigPathIn(folder);
+    REQUIRE(CopyConfigToFolder(local.path, folder, err));
+    Config cfg;
+    REQUIRE(LoadConfig(shared, L"", cfg, err));
+    CHECK(cfg.stockCount == 1);
+    CHECK(cfg.theme == ThemeMode::Dark);
+    ViewState st;
+    LoadViewState(shared, st);
+    CHECK(st.selected.empty());                  // [state] stayed on this PC
+    CHECK(ReadDataFolder(shared).empty());       // and so did [location]
+    CHECK_FALSE(CopyConfigToFolder(local.path, folder, err));   // never over an existing config
+
+    // Writes are counted, and the file's stamp moves with them.
+    const uint32_t before = ConfigWriteCount();
+    REQUIRE(WriteSetting(shared, L"theme", L"light", err));
+    CHECK(ConfigWriteCount() != before);
+    CHECK(FileStamp(shared) != 0);
+    CHECK(FileStamp(folder + L"\\missing.cfg") == 0);
+
+    DeleteFileW(shared.c_str());
+    RemoveDirectoryW(folder.c_str());
+    CHECK(WriteDataFolder(local.path, L"", err));
+    CHECK(ReadDataFolder(local.path).empty());
+}

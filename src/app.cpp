@@ -11,6 +11,7 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <dwmapi.h>
+#include <shobjidl.h>
 #include <uxtheme.h>
 #include <windowsx.h>
 
@@ -86,6 +87,8 @@ static_assert(kTools.size() == App::kToolCount, "toolbar table and button array 
 
 constexpr UINT     WM_APP_TRAY   = WM_APP + 10;
 constexpr UINT_PTR kRefreshTimer = 1;
+constexpr UINT_PTR kWatchTimer   = 2;      // looks for a change to the data folder's config
+constexpr UINT     kWatchMs      = 3000;
 constexpr UINT     kTrayId       = 1;
 
 // Layout constants in device-independent pixels.
@@ -227,12 +230,7 @@ bool App::Create(HINSTANCE hInst, int nCmdShow, std::wstring& err) {
     assert(hInst != nullptr);
     hInst_ = hInst;
 
-    const std::wstring cfgPath = DefaultConfigPath();
-    if (GetFileAttributesW(cfgPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        if (!WriteDefaultConfig(cfgPath, err)) { return false; }
-    }
-    LoadViewState(cfgPath, state_);
-    if (!LoadConfig(cfgPath, state_.list, cfg_, err)) { return false; }
+    if (!OpenConfig(err)) { return false; }
     state_.list = cfg_.listName;
     range_ = (state_.range < kRanges.size()) ? state_.range : cfg_.defaultRange;
     for (size_t i = 0; i < cfg_.stockCount; ++i) {
@@ -373,7 +371,10 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COMMAND:      OnCommand(LOWORD(wp), HIWORD(wp)); return 0;
     case WM_NOTIFY:       return OnNotify(reinterpret_cast<const NMHDR*>(lp));
     case WM_CONTEXTMENU:  OnContextMenu(reinterpret_cast<HWND>(wp), GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); return 0;
-    case WM_TIMER:        if (wp == kRefreshTimer) { OnTimer(); } return 0;
+    case WM_TIMER:
+        if (wp == kRefreshTimer)    { OnTimer(); }
+        else if (wp == kWatchTimer) { OnWatchConfig(); }
+        return 0;
     case WM_MOUSEMOVE:    OnMouseMove(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), (wp & MK_LBUTTON) != 0); return 0;
     case WM_MOUSELEAVE:   OnMouseLeave(); return 0;
     case WM_LBUTTONDOWN:  OnLButtonDown(GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); return 0;
@@ -461,11 +462,16 @@ void App::OnCreate() {
     }
     RequestBench();
     SetTimer(hwnd_, kRefreshTimer, cfg_.refreshSeconds * 1000u, nullptr);
-    SetStatus(L"Loading " + std::to_wstring(cfg_.stockCount) + L" symbols from " + cfg_.path);
+    if (!dataFolder_.empty()) { SetTimer(hwnd_, kWatchTimer, kWatchMs, nullptr); }
+    RememberConfigStamp();
+    SetStatus(startupNote_.empty()
+                  ? L"Loading " + std::to_wstring(cfg_.stockCount) + L" symbols from " + cfg_.path
+                  : startupNote_);
 }
 
 void App::OnDestroy() {
     KillTimer(hwnd_, kRefreshTimer);
+    KillTimer(hwnd_, kWatchTimer);
     fetcher_.Stop();
     if (trayAdded_) {
         Shell_NotifyIconW(NIM_DELETE, &tray_);
@@ -486,7 +492,7 @@ void App::SaveState() {
     state_.selected = (selected_ < cfg_.stockCount) ? cfg_.stocks[selected_].symbol : L"";
     state_.list     = cfg_.listName;
     std::wstring err;
-    const bool ok = SaveViewState(cfg_.path, state_, err);
+    const bool ok = SaveViewState(localPath_, state_, err);   // this PC's file, never the shared one
     (void)ok;  // nothing useful to do at shutdown if the file is read-only
 }
 
@@ -833,6 +839,8 @@ void App::SyncViewMenu() {
     auto check = [this](int id, bool on) {
         CheckMenuItem(hMenu_, static_cast<UINT>(id), MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED));
     };
+    EnableMenuItem(hMenu_, IDM_DATA_LOCAL, MF_BYCOMMAND |
+                   ((dataFolder_.empty() && startupNote_.empty()) ? MF_GRAYED : MF_ENABLED));
     check(IDM_CANDLES,   state_.candles);
     check(IDM_COMPARE,   state_.compare);
     check(IDM_SMA20,     state_.sma20);
@@ -1521,7 +1529,162 @@ void App::OnReloadConfig() {
         return;
     }
     ApplyConfig(fresh);
+    RememberConfigStamp();
     SetStatus(L"Reloaded " + std::to_wstring(cfg_.stockCount) + L" tickers from " + cfg_.path);
+}
+
+// ---------------------------------------------------------------------------
+// Data folder
+
+// This PC's own file always holds [state] and [location]; the watch lists come
+// from the data folder named there when it can be reached, else from this file.
+bool App::OpenConfig(std::wstring& err) {
+    localPath_ = DefaultConfigPath();
+    assert(!localPath_.empty());
+    if (GetFileAttributesW(localPath_.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (!WriteDefaultConfig(localPath_, err)) { return false; }
+    }
+    LoadViewState(localPath_, state_);
+    std::wstring path = localPath_;
+    const std::wstring folder = ReadDataFolder(localPath_);
+    if (!folder.empty()) {
+        const std::wstring shared = ConfigPathIn(folder);
+        constexpr int kMaxTries = 20;
+        for (int tries = 0; tries < kMaxTries; ++tries) {
+            if (GetFileAttributesW(shared.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                path        = shared;
+                dataFolder_ = folder;
+                break;
+            }
+            const std::wstring text = L"StockTool's data folder has no config just now:\n\n" + shared +
+                L"\n\nIs the drive there, and Dropbox running?\n\nRetry to look again, or Cancel to use this "
+                L"PC's own config for this session:\n" + localPath_;
+            if (MessageBoxW(nullptr, text.c_str(), L"StockTool", MB_RETRYCANCEL | MB_ICONWARNING) != IDRETRY) { break; }
+        }
+        if (dataFolder_.empty()) {
+            startupNote_ = L"Data folder " + folder + L" not found: using this PC's own config for now";
+        }
+    }
+    assert(dataFolder_.empty() == (path == localPath_));
+    return LoadConfig(path, state_.list, cfg_, err);
+}
+
+bool App::PickFolder(std::wstring& folder) {
+    IFileOpenDialog* dlg = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) {
+        SetStatus(L"Cannot open the folder picker");
+        return false;
+    }
+    DWORD opts = 0;
+    if (SUCCEEDED(dlg->GetOptions(&opts))) {
+        const HRESULT set = dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        (void)set;
+    }
+    const HRESULT titled = dlg->SetTitle(L"Data folder for StockTool's config (a Dropbox folder, say)");
+    (void)titled;
+    bool ok = false;
+    if (SUCCEEDED(dlg->Show(hwnd_))) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(dlg->GetResult(&item))) {
+            PWSTR path = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                folder = path;
+                ok = !folder.empty();
+                CoTaskMemFree(path);
+            }
+            item->Release();
+        }
+    }
+    dlg->Release();
+    return ok;
+}
+
+// File > Data folder...: copies the config shown now into the chosen folder,
+// or takes up the one already there (another PC put it there).
+void App::OnChooseDataFolder() {
+    std::wstring folder;
+    if (!PickFolder(folder)) { return; }
+    const std::wstring target = ConfigPathIn(folder);
+    if (_wcsicmp(target.c_str(), cfg_.path.c_str()) == 0) {
+        SetStatus(L"Already using " + target);
+        return;
+    }
+    std::wstring text;
+    const bool there = GetFileAttributesW(target.c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (there) {
+        text = L"There is a StockTool config in\n" + folder + L"\nalready.\n\nUse it on this PC from now on? Its watch "
+               L"lists, holdings and settings replace the ones shown now, which stay in\n" + cfg_.path;
+    } else {
+        text = L"Copy the config shown now (watch lists, holdings, transactions, settings and portfolio history) to\n" +
+               folder + L"\nand use it from there from now on?\n\nOther PCs can then choose the same folder.";
+    }
+    if (MessageBoxW(hwnd_, text.c_str(), L"Data folder", MB_YESNO | MB_ICONQUESTION) != IDYES) { return; }
+    std::wstring err;
+    if (!there && !CopyConfigToFolder(cfg_.path, folder, err)) {
+        MessageBoxW(hwnd_, err.c_str(), L"Data folder", MB_ICONERROR | MB_OK);
+        return;
+    }
+    SwitchConfigFile(target, folder);
+}
+
+void App::OnUseLocalConfig() {
+    const std::wstring text = L"Stop using the data folder on this PC?\n\nStockTool goes back to this PC's own config,\n" +
+        localPath_ + L"\nwith the watch lists it had when the data folder was chosen. The data folder's config is "
+        L"left as it is.";
+    if (MessageBoxW(hwnd_, text.c_str(), L"Data folder", MB_YESNO | MB_ICONQUESTION) != IDYES) { return; }
+    SwitchConfigFile(localPath_, L"");
+}
+
+// Starts using the config at `path` ("" folder = this PC's own file).
+void App::SwitchConfigFile(const std::wstring& path, const std::wstring& folder) {
+    assert(!path.empty());
+    Config fresh;
+    std::wstring err;
+    if (!LoadConfig(path, cfg_.listName, fresh, err)) {
+        MessageBoxW(hwnd_, (L"Cannot use " + path + L":\n\n" + err).c_str(), L"Data folder", MB_ICONERROR | MB_OK);
+        return;
+    }
+    if (!WriteDataFolder(localPath_, folder, err)) {
+        MessageBoxW(hwnd_, err.c_str(), L"Data folder", MB_ICONERROR | MB_OK);
+        return;
+    }
+    dataFolder_ = folder;
+    startupNote_.clear();
+    ApplyConfig(fresh);
+    KillTimer(hwnd_, kWatchTimer);
+    if (!dataFolder_.empty()) { SetTimer(hwnd_, kWatchTimer, kWatchMs, nullptr); }
+    RememberConfigStamp();
+    SyncViewMenu();
+    SetStatus((dataFolder_.empty() ? L"Using this PC's own config: " : L"Using the data folder's config: ") + cfg_.path);
+}
+
+void App::RememberConfigStamp() {
+    cfgStamp_  = FileStamp(cfg_.path);
+    cfgWrites_ = ConfigWriteCount();
+}
+
+// The data folder's file changed: another PC (through Dropbox) or a hand
+// edit. A change that lands in the same few seconds as one of our own writes
+// is taken for ours and picked up by the next change or Reload cfg.
+void App::OnWatchConfig() {
+    if (dataFolder_.empty()) { return; }
+    if (!IsWindowEnabled(hwnd_) || GetCapture() != nullptr) { return; }   // a dialog or a drag is under way: later
+    const uint64_t stamp = FileStamp(cfg_.path);
+    if (stamp == 0 || stamp == cfgStamp_) { return; }   // unchanged, or being replaced just now
+    if (ConfigWriteCount() != cfgWrites_) {
+        RememberConfigStamp();
+        return;
+    }
+    Config fresh;
+    std::wstring err;
+    if (!LoadConfig(cfg_.path, cfg_.listName, fresh, err)) {
+        SetStatus(L"The data folder's config changed but does not load: " + err);   // tried again next time
+        return;
+    }
+    ApplyConfig(fresh);
+    RememberConfigStamp();
+    SetStatus(L"The data folder's config changed (another PC?): reloaded " + std::to_wstring(cfg_.stockCount) +
+              L" tickers");
 }
 
 // ---------------------------------------------------------------------------
@@ -1862,6 +2025,8 @@ void App::OnCommand(int id, UINT code) {
     case IDM_REFRESH:   Refresh(); break;
     case IDC_RELOAD:
     case IDM_RELOAD:    OnReloadConfig(); break;
+    case IDM_DATA_FOLDER: OnChooseDataFolder(); break;
+    case IDM_DATA_LOCAL:  OnUseLocalConfig(); break;
     case IDM_EXPORT_LIST:  OnExportList(); break;
     case IDM_EXPORT_CHART: OnExportChart(); break;
     case IDM_IMPORT_BROKER: OnImportBroker(); break;
@@ -1885,7 +2050,8 @@ void App::OnCommand(int id, UINT code) {
     case IDM_ABOUT: {
         const std::wstring text = std::wstring(L"StockTool ") + kVersionText +
             L"\n\nWin32 C++ stock watch list and charts.\nData: Yahoo Finance (unofficial endpoints).\n\n"
-            L"Config: " + cfg_.path;
+            L"Config: " + cfg_.path +
+            (dataFolder_.empty() ? L"" : L"\n(data folder; window state stays in " + localPath_ + L")");
         MessageBoxW(hwnd_, text.c_str(), L"About StockTool", MB_ICONINFORMATION | MB_OK);
         break;
     }

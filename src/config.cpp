@@ -4,6 +4,7 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cwchar>
@@ -110,6 +111,9 @@ constexpr wchar_t kMonitor[]   = L"monitor";
 // [cash] is keyed by watch-list name, and an INI key cannot be empty.
 constexpr wchar_t kDefaultListKey[] = L"(default)";
 constexpr wchar_t kState[]    = L"state";
+constexpr wchar_t kLocation[] = L"location";
+constexpr wchar_t kConfigName[]  = L"stocktool.cfg";
+constexpr wchar_t kHistoryName[] = L"portfolio-history.csv";
 constexpr wchar_t kListPrefix[] = L"stocks.";
 
 std::wstring Trim(const std::wstring& s) {
@@ -132,9 +136,22 @@ bool ReadBool(const std::wstring& path, const wchar_t* section, const wchar_t* k
     return GetPrivateProfileIntW(section, key, def ? 1 : 0, path.c_str()) != 0;
 }
 
+std::atomic<uint32_t> g_writeCount{0};
+
+// Every write to a config file goes through one of these two.
+BOOL WriteProfileString(const wchar_t* section, const wchar_t* key, const wchar_t* value, const std::wstring& path) {
+    ++g_writeCount;
+    return WritePrivateProfileStringW(section, key, value, path.c_str());
+}
+
+BOOL WriteProfileSection(const wchar_t* section, const wchar_t* block, const std::wstring& path) {
+    ++g_writeCount;
+    return WritePrivateProfileSectionW(section, block, path.c_str());
+}
+
 bool WriteString(const std::wstring& path, const wchar_t* section, const wchar_t* key,
                  const wchar_t* value, std::wstring& err) {
-    if (!WritePrivateProfileStringW(section, key, value, path.c_str())) {
+    if (!WriteProfileString(section, key, value, path)) {
         err = L"Could not write " + path;
         return false;
     }
@@ -253,6 +270,34 @@ bool DirectoryWritable(const std::wstring& dir) {
     return true;
 }
 
+bool FileExists(const std::wstring& path) {
+    const DWORD a = GetFileAttributesW(path.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+std::wstring KnownFolder(int csidl) {
+    std::array<wchar_t, MAX_PATH> buf{};
+    if (FAILED(SHGetFolderPathW(nullptr, csidl, nullptr, SHGFP_TYPE_CURRENT, buf.data()))) { return L""; }
+    return buf.data();
+}
+
+// Older installed copies kept their files in %APPDATA%\StockTool. Moves them
+// once into `folder` (never over a file already there).
+void MoveFromRoamingProfile(const std::wstring& folder) {
+    const std::wstring appdata = KnownFolder(CSIDL_APPDATA);
+    if (appdata.empty()) { return; }
+    const std::wstring old = appdata + L"\\StockTool\\";
+    for (const wchar_t* name : { kConfigName, kHistoryName }) {
+        const std::wstring from = old + name;
+        const std::wstring to   = folder + L"\\" + name;
+        if (!FileExists(from) || FileExists(to)) { continue; }
+        const BOOL moved = MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_COPY_ALLOWED);
+        (void)moved;   // still there on failure: nothing lost, and the app starts on a default config
+    }
+    const BOOL removed = RemoveDirectoryW((appdata + L"\\StockTool").c_str());   // only if now empty
+    (void)removed;
+}
+
 } // namespace
 
 // [transactions] SYMBOL.N=YYYY-MM-DD,qty,price for N = 1.. until a key is missing.
@@ -283,14 +328,66 @@ std::wstring DefaultConfigPath() {
     if (GetFileAttributesW(beside.c_str()) != INVALID_FILE_ATTRIBUTES || DirectoryWritable(dir)) {
         return beside;   // portable / development layout
     }
-    // Installed under Program Files: keep the config in the user's profile.
-    std::array<wchar_t, MAX_PATH> appdata{};
-    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, appdata.data()))) {
-        return beside;   // no profile folder: fall back and let the caller report the error
+    // Installed under Program Files: one machine-wide file in %ProgramData%
+    // (the installer creates the folder with Users modify).
+    const std::wstring programData = KnownFolder(CSIDL_COMMON_APPDATA);
+    if (programData.empty()) {
+        return beside;   // no ProgramData: fall back and let the caller report the error
     }
-    const std::wstring folder = std::wstring(appdata.data()) + L"\\StockTool";
-    CreateDirectoryW(folder.c_str(), nullptr);   // may already exist
-    return folder + L"\\stocktool.cfg";
+    const std::wstring folder = programData + L"\\StockTool";
+    const BOOL made = CreateDirectoryW(folder.c_str(), nullptr);
+    (void)made;   // usually there already
+    MoveFromRoamingProfile(folder);
+    return folder + L"\\" + kConfigName;
+}
+
+std::wstring ReadDataFolder(const std::wstring& localPath) {
+    assert(!localPath.empty());
+    std::wstring folder = ReadString(localPath, kLocation, L"data_folder", L"");
+    while (folder.size() > 3 && (folder.back() == L'\\' || folder.back() == L'/')) { folder.pop_back(); }
+    return folder;
+}
+
+bool WriteDataFolder(const std::wstring& localPath, const std::wstring& folder, std::wstring& err) {
+    assert(!localPath.empty());
+    return WriteString(localPath, kLocation, L"data_folder", folder.empty() ? nullptr : folder.c_str(), err);
+}
+
+std::wstring ConfigPathIn(const std::wstring& folder) {
+    assert(!folder.empty());
+    const bool sep = folder.back() == L'\\' || folder.back() == L'/';
+    return folder + (sep ? L"" : L"\\") + kConfigName;
+}
+
+bool CopyConfigToFolder(const std::wstring& from, const std::wstring& toFolder, std::wstring& err) {
+    assert(!from.empty() && !toFolder.empty());
+    const std::wstring to = ConfigPathIn(toFolder);
+    if (!CopyFileW(from.c_str(), to.c_str(), TRUE)) {
+        err = FileExists(to) ? L"There is already a config in " + toFolder : L"Cannot copy the config to " + toFolder;
+        return false;
+    }
+    // Window placement and the pointer to the folder belong to each PC, not the shared file.
+    if (!WriteString(to, kState, nullptr, nullptr, err) || !WriteString(to, kLocation, nullptr, nullptr, err)) {
+        return false;
+    }
+    const size_t slash = from.find_last_of(L"\\/");
+    const std::wstring historyFrom = (slash == std::wstring::npos ? L"" : from.substr(0, slash + 1)) + kHistoryName;
+    const std::wstring historyTo   = to.substr(0, to.size() - wcslen(kConfigName)) + kHistoryName;
+    if (FileExists(historyFrom) && !FileExists(historyTo) && !CopyFileW(historyFrom.c_str(), historyTo.c_str(), TRUE)) {
+        err = L"Copied the config, but not the portfolio history, to " + toFolder;
+        return false;
+    }
+    return true;
+}
+
+uint64_t FileStamp(const std::wstring& path) {
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) { return 0; }
+    return (static_cast<uint64_t>(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
+}
+
+uint32_t ConfigWriteCount() {
+    return g_writeCount.load();
 }
 
 bool WriteDefaultConfig(const std::wstring& path, std::wstring& err) {
@@ -588,7 +685,7 @@ bool WriteStockOrder(const Config& cfg, std::wstring& err) {
     }
     block.push_back(L'\0');
     const std::wstring section = ListSection(cfg.listName);
-    if (!WritePrivateProfileSectionW(section.c_str(), block.c_str(), cfg.path.c_str())) {
+    if (!WriteProfileSection(section.c_str(), block.c_str(), cfg.path)) {
         err = L"Could not rewrite [" + section + L"] in " + cfg.path;
         return false;
     }
@@ -648,7 +745,7 @@ bool CreateList(const std::wstring& path, const std::wstring& name, std::wstring
     // A section with a placeholder comment line is enough to make it exist.
     const std::wstring section = ListSection(name);
     const wchar_t block[] = L"; tickers for this list\0";
-    if (!WritePrivateProfileSectionW(section.c_str(), block, path.c_str())) {
+    if (!WriteProfileSection(section.c_str(), block, path)) {
         err = L"Could not create list " + name;
         return false;
     }
@@ -668,7 +765,7 @@ bool RenameList(const std::wstring& path, const std::wstring& from, const std::w
     buf[n] = L'\0';
     buf[n + 1] = L'\0';
     const std::wstring newSection = ListSection(to);
-    if (!WritePrivateProfileSectionW(newSection.c_str(), buf.data(), path.c_str())) {
+    if (!WriteProfileSection(newSection.c_str(), buf.data(), path)) {
         err = L"Could not create list " + to;
         return false;
     }

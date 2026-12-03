@@ -83,6 +83,8 @@
 #define IDM_EXPORT_LIST   1004
 #define IDM_EXPORT_CHART  1005
 #define IDM_IMPORT_BROKER 1006
+#define IDM_DATA_FOLDER   1007
+#define IDM_DATA_LOCAL    1008
 #define IDM_NEWS          1017
 #define IDM_BENCHMARK     1018
 #define IDM_PORTFOLIO     1019

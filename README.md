@@ -2,16 +2,16 @@
 
 [![Release][release-badge]][release-latest]
 
-[release-badge]: https://img.shields.io/badge/release-v0.10.0-blue
+[release-badge]: https://img.shields.io/badge/release-v0.11.0-blue
 [release-latest]: https://github.com/Flinterpop/StockTool/releases/latest
 
-*Last updated: 18 Nov 2026*
+*Last updated: 3 Dec 2026*
 
 A Win32 C++ desktop app that tracks configurable watch lists of stocks and funds and shows the usual quote-page views: price chart (line or candles) with range presets, SMA/Bollinger/RSI indicators, dividend markers, a 1Y/5Y trend inset, a compare-all overlay, volume bars, hover crosshair, day/52-week/fundamentals stats, a headlines pane, holdings with a currency-converted portfolio total, price alerts, CSV export, a tray icon and a light/dark theme. No MFC, no frameworks — plain Win32, GDI+, WinHTTP, and `nlohmann/json` from vcpkg.
 
 ## Installing
 
-- **Installer:** run `StockTool-<version>-setup.exe` from the release. It installs to Program Files with a Start-menu entry (desktop and sign-in-startup shortcuts optional). The config then lives in `%APPDATA%\StockTool\stocktool.cfg`.
+- **Installer:** run `StockTool-<version>-setup.exe` from the release. It installs to Program Files with a Start-menu entry (desktop and sign-in-startup shortcuts optional). The config then lives in `%ProgramData%\StockTool\stocktool.cfg`, one for every user of the PC (an older version's `%APPDATA%\StockTool` copy is moved there on first run), unless you choose a data folder (below).
 - **Portable:** unzip `StockTool-<version>-win64.zip` anywhere and run `StockTool.exe`; the config sits next to the exe.
 
 ## Configuration
@@ -68,7 +68,21 @@ TDB902=0P0000A30L
 RY.TO=1
 
 [state]                   ; written by the app on exit: window placement, range, toggles, selection, list
+
+[location]                ; File > Data folder...: where the watch lists live (this PC's own file only)
+data_folder=D:\Dropbox\Apps\StockTool
 ```
+
+### Sharing the config between PCs (data folder)
+
+**File > Data folder...** keeps the config in a folder you choose: one in Dropbox, say, so the same watch lists, holdings, transactions, settings and portfolio history follow you to your other PCs.
+
+- Choosing a folder with no config in it copies the one you are using there (with `portfolio-history.csv`) and uses it from then on. Choosing one that already has a `stocktool.cfg` (another PC put it there) uses that one instead, after asking.
+- Which folder is this PC's own setting: `[location] data_folder=` in this PC's `stocktool.cfg`, which also keeps `[state]` (window placement, range, toggles), since screens differ between PCs. Another PC's Dropbox may be on another drive, so each PC chooses the folder once.
+- A change made on another PC (or by hand) shows up within a few seconds, without **Reload cfg**: the file is looked at every 3 seconds while a dialog is not open.
+- If the folder has no config at startup (a drive not there, Dropbox not running), StockTool says so and offers **Retry**, or **Cancel** to use this PC's own config for that session. Nothing is created in the folder.
+- **File > Use this PC's config** goes back to this PC's own file, with the watch lists it had when the data folder was chosen; the data folder's config is left as it is.
+- Two PCs running at once both write into the one file. Holdings, alerts, transactions and settings are written key by key, so changes to different tickers both survive. Adding, removing or reordering tickers rewrites the list from what this PC shows, so give a change from the other PC a few seconds to arrive first. If both save in the same moment Dropbox keeps a "conflicted copy" beside the file, and StockTool does not read it.
 
 - Symbols use Yahoo Finance notation: `.TO` for TSX, `.V` for TSX Venture, bare symbol for NYSE/Nasdaq; class shares use a dash (`BRK-B`, `RCI-B.TO`). Canadian **mutual funds** are not listed under their fund codes (`TDB902` finds nothing) — search by name in the Add dialog and pick the fund; the symbol is a Morningstar-style ID such as `0P000071WA.TO` (TD Canadian Index – e, i.e. TDB900). Funds have a daily NAV only, so intraday ranges are empty and volume/open/high/low show `-`.
 - Up to 32 symbols per list, up to 8 lists. The order in a `[stocks...]` section is the list order (Ticker > Move up/down rewrites the section). Holdings, alerts, currency overrides and transactions are keyed by symbol and shared by every list that contains it. When a symbol has transactions they take precedence over its `[holdings]` line: shares and average cost are computed from the buys and sells.
@@ -83,7 +97,7 @@ cmake --preset default
 cmake --build --preset release      # or: --preset debug
 build\Release\StockTool.exe
 build\Release\stocktool_tests.exe   # Catch2 unit tests
-ISCC.exe /DAppVersion=0.10.0 installer\StockTool.iss   # -> installer\Output\StockTool-0.10.0-setup.exe
+ISCC.exe /DAppVersion=0.11.0 installer\StockTool.iss   # -> installer\Output\StockTool-0.11.0-setup.exe
 ```
 
 The build uses `/W4 /WX /permissive-` and the static CRT (vcpkg `x64-windows-static`), so the exe has no VC++ redistributable dependency. The first build seeds `stocktool.cfg` next to the exe; later builds leave it alone, because the app writes holdings, alerts and window state back into it. The UI-free parts (config, parsers, indicators, formatting, chart geometry, themes) are a static library (`stocktool_core`) shared by the app and the tests.

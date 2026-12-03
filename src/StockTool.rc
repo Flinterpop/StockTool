@@ -18,6 +18,8 @@ BEGIN
     BEGIN
         MENUITEM "&Refresh now\tF5",       IDM_REFRESH
         MENUITEM "Re&load config",         IDM_RELOAD
+        MENUITEM "&Data folder...",        IDM_DATA_FOLDER
+        MENUITEM "Use this &PC's config",  IDM_DATA_LOCAL
         MENUITEM SEPARATOR
         MENUITEM "Export &watch list (CSV)...", IDM_EXPORT_LIST
         MENUITEM "Export &chart bars (CSV)...", IDM_EXPORT_CHART

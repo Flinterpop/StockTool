@@ -20,6 +20,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE /*hPrev*/, PWSTR /*cmdLine*/, int
     const BOOL iccOk = InitCommonControlsEx(&icc);
     (void)iccOk;
 
+    // COM for the folder picker (File > Data folder...).
+    // Only the picker needs it, and it reports its own failure.
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+
     Gdiplus::GdiplusStartupInput gdiIn;
     ULONG_PTR gdiToken = 0;
     if (Gdiplus::GdiplusStartup(&gdiToken, &gdiIn, nullptr) != Gdiplus::Ok) {
@@ -41,5 +45,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE /*hPrev*/, PWSTR /*cmdLine*/, int
     }
 
     Gdiplus::GdiplusShutdown(gdiToken);
+    if (SUCCEEDED(com)) { CoUninitialize(); }
     return rc;
 }

@@ -113,6 +113,15 @@ private:
     void OnShowHealth();
     void OnShowWeekly();
     void OnReloadConfig();
+
+    // data folder (File > Data folder...): where the shared stocktool.cfg lives
+    bool OpenConfig(std::wstring& err);         // at startup: this PC's file, then the data folder's
+    bool PickFolder(std::wstring& folder);
+    void OnChooseDataFolder();
+    void OnUseLocalConfig();
+    void SwitchConfigFile(const std::wstring& path, const std::wstring& folder);
+    void RememberConfigStamp();
+    void OnWatchConfig();                       // reloads after a change from another PC
     // How many optional lines the portfolio strip needs (income, realised, cash),
     // so the layout and the painter always agree on its height.
     static size_t PortfolioExtraLines(const Portfolio& p);
@@ -259,6 +268,11 @@ private:
 
     Config       cfg_;
     ViewState    state_;
+    std::wstring localPath_;      // this PC's stocktool.cfg: [state], [location], and the config when no data folder
+    std::wstring dataFolder_;     // the data folder in use ("" = cfg_.path is localPath_)
+    std::wstring startupNote_;    // why the data folder was not used, for the status bar
+    uint64_t     cfgStamp_  = 0;  // cfg_.path's last-write time as of our last read or write
+    uint32_t     cfgWrites_ = 0;  // ConfigWriteCount() at that time
     const Theme* theme_ = nullptr;
     Fetcher      fetcher_;
     std::unique_ptr<WeeklyWindow> weekly_;   // View > Weekly 3D (after fetcher_: destroyed first)

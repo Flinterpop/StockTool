@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 # Single source of truth for the version: it flows into the code
 # (STOCKTOOL_VERSION*) and the exe's VERSIONINFO resource from here.
-project(StockTool VERSION 0.10.0 LANGUAGES CXX RC)
+project(StockTool VERSION 0.11.0 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -60,7 +60,7 @@ add_executable(StockTool WIN32
 target_compile_options(StockTool PRIVATE ${ST_OPTIONS})
 target_link_libraries(StockTool PRIVATE
     stocktool_core
-    comctl32 comdlg32 dwmapi uxtheme
+    comctl32 comdlg32 dwmapi uxtheme ole32
 )
 
 # Seed the default config next to the executable on the first build only:

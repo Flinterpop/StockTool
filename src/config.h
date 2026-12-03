@@ -100,10 +100,34 @@ struct ViewState {
     std::wstring list;                  // active watch list ("" = default)
 };
 
-// Where stocktool.cfg lives: next to the exe when one is already there or
+// This PC's own stocktool.cfg: next to the exe when one is already there or
 // the folder is writable (portable / dev tree), otherwise
-// %APPDATA%\StockTool\stocktool.cfg (installed under Program Files).
+// %ProgramData%\StockTool\stocktool.cfg (installed under Program Files). An
+// installed copy's file is moved there from %APPDATA%\StockTool once, on the
+// first run that finds it only in the old place.
 std::wstring DefaultConfigPath();
+
+// The data folder: [location] data_folder= in this PC's own file. When set,
+// the watch lists, holdings and settings are read from and written to
+// <folder>\stocktool.cfg (a Dropbox folder, say, shared by several PCs), and
+// this PC's file keeps only [location] and [state]. "" = not set.
+std::wstring ReadDataFolder(const std::wstring& localPath);
+bool WriteDataFolder(const std::wstring& localPath, const std::wstring& folder, std::wstring& err);
+
+// <folder>\stocktool.cfg
+std::wstring ConfigPathIn(const std::wstring& folder);
+
+// Copies the config at `from` (and the portfolio history beside it, if any) to
+// `toFolder`, leaving out the per-PC [state] and [location] sections. Refuses
+// to overwrite a stocktool.cfg already there.
+bool CopyConfigToFolder(const std::wstring& from, const std::wstring& toFolder, std::wstring& err);
+
+// Last-write time of `path` (0 when it cannot be read just now).
+uint64_t FileStamp(const std::wstring& path);
+
+// Counts every write this process makes to any config file, so a change on
+// disk can be told apart from one of our own.
+uint32_t ConfigWriteCount();
 
 // Writes the built-in default configuration to `path`.
 bool WriteDefaultConfig(const std::wstring& path, std::wstring& err);
