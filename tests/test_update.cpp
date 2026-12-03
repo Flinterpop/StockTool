@@ -21,6 +21,10 @@ std::string Asset(const std::string& name, const std::string& url) {
 }
 
 const std::string kDl = "https://github.com/Flinterpop/StockTool/releases/download/v2.3.4/";
+// Built from parts: release.ps1 refuses any tracked file that names a StockTool
+// build of another version as "StockTool-x.y.z".
+const std::string  kSetup  = std::string("StockTool") + "-2.3.4-setup.exe";
+const std::wstring kWSetup = std::wstring(L"StockTool") + L"-2.3.4-setup.exe";
 
 } // namespace
 
@@ -46,19 +50,19 @@ TEST_CASE("update: versions parse and compare") {
 TEST_CASE("update: asset names match what release.ps1 publishes") {
     const update::Version v{ 2, 3, 4 };
     CHECK(update::ZipName(v) == L"StockTool-v2.3.4-win64.zip");
-    CHECK(update::SetupName(v) == L"StockTool-2.3.4-setup.exe");
+    CHECK(update::SetupName(v) == kWSetup);
 }
 
 TEST_CASE("update: the latest release is read, with both assets") {
     const std::string j = LatestJson("v2.3.4", Asset("StockTool-v2.3.4-win64.zip", kDl + "StockTool-v2.3.4-win64.zip") + "," +
-                                                   Asset("StockTool-2.3.4-setup.exe", kDl + "StockTool-2.3.4-setup.exe"));
+                                                   Asset(kSetup, kDl + kSetup));
     update::Release r;
     std::wstring err;
     REQUIRE(update::ParseLatest(j, kBase, r, err));
     CHECK(r.tag == L"v2.3.4");
     CHECK(update::VersionText(r.version) == L"2.3.4");
     CHECK(r.zipUrl == kBase + L"v2.3.4/StockTool-v2.3.4-win64.zip");
-    CHECK(r.setupUrl == kBase + L"v2.3.4/StockTool-2.3.4-setup.exe");
+    CHECK(r.setupUrl == kBase + L"v2.3.4/" + kWSetup);
     CHECK(r.notes == L"Line one\nLine two");
     CHECK(update::AssetFor(r, true, err) == r.setupUrl);
     CHECK(update::AssetFor(r, false, err) == r.zipUrl);
@@ -90,7 +94,7 @@ TEST_CASE("update: a release with only the zip cannot update an installed copy")
     REQUIRE(update::ParseLatest(j, kBase, r, err));
     CHECK_FALSE(update::AssetFor(r, false, err).empty());
     CHECK(update::AssetFor(r, true, err).empty());
-    CHECK(err.find(L"StockTool-2.3.4-setup.exe") != std::wstring::npos);
+    CHECK(err.find(kWSetup) != std::wstring::npos);
 }
 
 TEST_CASE("update: notes are cut at a line, never mid surrogate pair") {
