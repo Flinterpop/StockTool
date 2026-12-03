@@ -11,7 +11,9 @@
 
 #include <shellapi.h>
 
+#include <atomic>
 #include <memory>
+#include <thread>
 
 namespace st {
 
@@ -123,6 +125,12 @@ private:
     void RememberConfigStamp();
     void OnWatchConfig();                       // reloads after a change from another PC
     void WarnConflictedCopies();                // at startup: Dropbox conflicted copies in the data folder
+
+    // Help > Check for updates (update.h, updater.h): a check on a worker
+    // thread, then, if the user says yes, a download on another.
+    void CheckForUpdates();
+    void OnUpdateResult(LPARAM lp);
+    void StopUpdateThread();
     // How many optional lines the portfolio strip needs (income, realised, cash),
     // so the layout and the painter always agree on its height.
     static size_t PortfolioExtraLines(const Portfolio& p);
@@ -313,6 +321,10 @@ private:
     int    dropTab_ = -1;           // tab highlighted as the drop target
     float  scale_    = 1.0f;
     std::wstring status_;
+
+    std::thread       updateThread_;
+    std::atomic<bool> updateBusy_{ false };
+    std::atomic<bool> updateCancel_{ false };
 };
 
 } // namespace st

@@ -78,6 +78,7 @@
 #define IDM_ABOUT         1040
 #define IDM_HELP          1041
 #define IDM_HEALTH        1042
+#define IDM_CHECKUPDATE   1043
 #define IDM_TRAY_SHOW     1050
 #define IDM_TRAY_EXIT     1051
 #define IDM_EXPORT_LIST   1004

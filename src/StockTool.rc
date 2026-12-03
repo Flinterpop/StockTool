@@ -80,6 +80,7 @@ BEGIN
     BEGIN
         MENUITEM "&User guide	F1",        IDM_HELP
         MENUITEM "&Data source health...", IDM_HEALTH
+        MENUITEM "Check for &updates...",  IDM_CHECKUPDATE
         MENUITEM SEPARATOR
         MENUITEM "&About StockTool",       IDM_ABOUT
     END

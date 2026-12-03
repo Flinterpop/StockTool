@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 # Single source of truth for the version: it flows into the code
 # (STOCKTOOL_VERSION*) and the exe's VERSIONINFO resource from here.
-project(StockTool VERSION 0.11.1 LANGUAGES CXX RC)
+project(StockTool VERSION 0.12.0 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,6 +40,7 @@ add_library(stocktool_core STATIC
     src/quote_parser.cpp
     src/textfmt.cpp
     src/theme.cpp
+    src/update.cpp
     src/weekly.cpp
 )
 target_include_directories(stocktool_core PUBLIC src)
@@ -54,6 +55,7 @@ add_executable(StockTool WIN32
     src/dialogs.cpp
     src/fetcher.cpp
     src/help.cpp
+    src/updater.cpp
     src/weeklywnd.cpp
     src/StockTool.rc
 )
@@ -85,6 +87,7 @@ if(Catch2_FOUND)
         tests/test_position.cpp
         tests/test_quote_parser.cpp
         tests/test_textfmt.cpp
+        tests/test_update.cpp
     tests/test_weekly.cpp
     )
     target_compile_options(stocktool_tests PRIVATE ${ST_OPTIONS})

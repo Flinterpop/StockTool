@@ -2,7 +2,7 @@
 
 [![Release][release-badge]][release-latest]
 
-[release-badge]: https://img.shields.io/badge/release-v0.11.1-blue
+[release-badge]: https://img.shields.io/badge/release-v0.12.0-blue
 [release-latest]: https://github.com/Flinterpop/StockTool/releases/latest
 
 *Last updated: 3 Dec 2026*
@@ -13,6 +13,7 @@ A Win32 C++ desktop app that tracks configurable watch lists of stocks and funds
 
 - **Installer:** run `StockTool-<version>-setup.exe` from the release. It installs to Program Files with a Start-menu entry (desktop and sign-in-startup shortcuts optional). The config then lives in `%ProgramData%\StockTool\stocktool.cfg`, one for every user of the PC (an older version's `%APPDATA%\StockTool` copy is moved there on first run), unless you choose a data folder (below).
 - **Portable:** unzip `StockTool-<version>-win64.zip` anywhere and run `StockTool.exe`; the config sits next to the exe.
+- **Updating:** **Help > Check for updates...** asks GitHub for the latest release and, if it is newer, shows its notes and offers to update. An installed copy downloads the new setup, closes, and the setup installs it and starts StockTool again. A portable copy downloads the zip, takes only `StockTool.exe` out of it (your `stocktool.cfg` is left alone), swaps it in and restarts. Nothing is checked unless you ask.
 
 ## Configuration
 
@@ -97,7 +98,7 @@ cmake --preset default
 cmake --build --preset release      # or: --preset debug
 build\Release\StockTool.exe
 build\Release\stocktool_tests.exe   # Catch2 unit tests
-ISCC.exe /DAppVersion=0.11.1 installer\StockTool.iss   # -> installer\Output\StockTool-0.11.1-setup.exe
+ISCC.exe /DAppVersion=0.12.0 installer\StockTool.iss   # -> installer\Output\StockTool-0.12.0-setup.exe
 ```
 
 The build uses `/W4 /WX /permissive-` and the static CRT (vcpkg `x64-windows-static`), so the exe has no VC++ redistributable dependency. The first build seeds `stocktool.cfg` next to the exe; later builds leave it alone, because the app writes holdings, alerts and window state back into it. The UI-free parts (config, parsers, indicators, formatting, chart geometry, themes) are a static library (`stocktool_core`) shared by the app and the tests.
@@ -145,6 +146,8 @@ Artifacts land in `dist\` (zip) and `installer\Output\` (installer), both ignore
 | `src/weeklywnd.*` | The View > Weekly 3D window: range, style and value buttons, rotate/zoom/step input, its own fetch slot, and a cached back buffer. |
 | `src/fetcher.*` | Worker thread with a bounded job queue (summary, chart, inset, benchmark, fundamentals, search, FX, news); posts `WM_APP_*` messages to the UI thread; cookie/crumb handshake for fundamentals; per-endpoint health, HTTP 429 backoff, and the TMX Money / Bank of Canada fallbacks. |
 | `src/http.*` | Blocking HTTPS GET and POST on WinHTTP with a persistent session (cookies). |
+| `src/update.*` | Help > Check for updates, UI-free and unit-tested: versions, GitHub's latest-release answer, the asset names `release.ps1` publishes. |
+| `src/updater.*` | Its Windows half: download, the portable exe swap (only `StockTool.exe` from the zip), the installed copy's setup run after exit, clean-up. `STOCKTOOL_UPDATE_URL` points it at a test server. |
 | `src/quote_parser.*` | Provider JSON to `QuoteData` (meta, trading session, OHLCV bars, dividends), `QuoteStats`, `SearchHit`, `NewsItem`; the TMX Money reply and its symbol mapping; a small RSS reader for Google News. |
 | `src/config.*` | `stocktool.cfg` reading/writing: settings, watch lists, holdings, transactions, alerts, currency overrides, symbol map, cash, monitor flags, view state; config path resolution. Also the list-row order (Monitor first). |
 | `src/textfmt.*` | Price/money/percent/compact/date formatting, ISO dates. |

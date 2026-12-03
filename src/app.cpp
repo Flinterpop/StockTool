@@ -6,6 +6,7 @@
 #include "help.h"
 #include "resource.h"
 #include "textfmt.h"
+#include "updater.h"
 #include "weeklywnd.h"
 
 #include <commctrl.h>
@@ -90,6 +91,20 @@ constexpr UINT_PTR kRefreshTimer = 1;
 constexpr UINT_PTR kWatchTimer   = 2;      // looks for a change to the data folder's config
 constexpr UINT     kWatchMs      = 3000;
 constexpr UINT     kTrayId       = 1;
+// An update leaves StockTool.exe.old and its staging folder; the old copy
+// may still be exiting at start, so they are removed again a little later.
+constexpr UINT_PTR kCleanUpTimer   = 3;
+constexpr UINT     kCleanUpAfterMs = 15000;
+constexpr UINT     WM_APP_UPDATE   = WM_APP + 12;   // + 1..10 are the fetcher's and the tray's, + 11 the weekly window's
+
+// What Check for updates' worker threads hand back to the window.
+struct UpdateResult {
+    bool            ok = false;
+    bool            staged = false;    // the download step (else the check)
+    std::wstring    error;
+    update::Release release;
+    std::wstring    newExe;            // staged: the new exe, or the setup to run
+};
 
 // Layout constants in device-independent pixels.
 constexpr int kMargin      = 10;
@@ -204,6 +219,7 @@ std::string CsvNum(double v, int decimals) {
 } // namespace
 
 App::~App() {
+    StopUpdateThread();
     fetcher_.Stop();
     if (trayAdded_) { Shell_NotifyIconW(NIM_DELETE, &tray_); }
     FreeBackBuffer();
@@ -348,6 +364,109 @@ void App::WarnConflictedCopies() {
     MessageBoxW(hwnd_, text.c_str(), L"StockTool", MB_ICONWARNING | MB_OK);
 }
 
+// ---------------------------------------------------------------------------
+// Help > Check for updates
+
+void App::StopUpdateThread() {
+    updateCancel_ = true;
+    if (updateThread_.joinable()) { updateThread_.join(); }
+    // A result posted just before the join and not yet taken would leak.
+    MSG m{};
+    for (int i = 0; i < 4 && hwnd_ != nullptr && PeekMessageW(&m, hwnd_, WM_APP_UPDATE, WM_APP_UPDATE, PM_REMOVE); ++i) {
+        delete reinterpret_cast<UpdateResult*>(m.lParam);
+    }
+}
+
+void App::CheckForUpdates() {
+    if (updateBusy_.load()) {
+        SetStatus(L"Already checking for updates.");
+        return;
+    }
+    if (updateThread_.joinable()) { updateThread_.join(); }   // the last one has finished
+    SetStatus(L"Checking for updates...");
+    updateBusy_ = true;
+    updateCancel_ = false;
+    HWND h = hwnd_;
+    updateThread_ = std::thread([this, h] {
+        auto r = std::make_unique<UpdateResult>();
+        r->ok = updater::CheckLatest(r->release, r->error);
+        UpdateResult* p = r.release();
+        if (!PostMessageW(h, WM_APP_UPDATE, 0, reinterpret_cast<LPARAM>(p))) { delete p; }   // window gone
+        updateBusy_ = false;
+    });
+}
+
+void App::OnUpdateResult(LPARAM lp) {
+    std::unique_ptr<UpdateResult> r(reinterpret_cast<UpdateResult*>(lp));
+    assert(r != nullptr);
+    if (!r->ok) {
+        SetStatus(r->staged ? L"Not updated." : L"Could not check for updates.");
+        MessageBoxW(hwnd_, r->error.c_str(), L"Check for updates", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    const std::wstring version = update::VersionText(r->release.version);
+    const bool installed = updater::IsInstalledCopy();
+    if (r->staged && installed) {
+        updater::RequestSetup(r->newExe);   // wWinMain runs it once this window has closed
+        SetStatus(L"Installing StockTool " + version + L".");
+        PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+        return;
+    }
+    if (r->staged) {
+        std::wstring error;
+        if (!updater::Swap(r->newExe, error)) {
+            SetStatus(L"Not updated.");
+            MessageBoxW(hwnd_, error.c_str(), L"Check for updates", MB_OK | MB_ICONWARNING);
+            return;
+        }
+        updater::RequestRestart(true);   // wWinMain starts the new exe once this one has closed
+        SetStatus(L"StockTool " + version + L" is in place. Restarting.");
+        PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+        return;
+    }
+    update::Version current;
+    const bool known = update::ParseVersion(kVersionText, current);
+    assert(known);
+    if (known && !update::Newer(r->release.version, current)) {
+        SetStatus(L"StockTool is up to date.");
+        const std::wstring t = std::wstring(L"StockTool ") + kVersionText + L" is the latest version.";
+        MessageBoxW(hwnd_, t.c_str(), L"Check for updates", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    std::wstring missing;
+    if (update::AssetFor(r->release, installed, missing).empty()) {
+        SetStatus(L"Not updated.");
+        MessageBoxW(hwnd_, missing.c_str(), L"Check for updates", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    const std::wstring notes = update::ShortNotes(r->release.notes, 800);
+    const std::wstring ask = L"StockTool " + version + L" is available (this is " + kVersionText + L").\n\n" +
+                             (notes.empty() ? std::wstring() : notes + L"\n\n") +
+                             (installed ? L"Download and install it now? StockTool closes, Setup installs the new "
+                                          L"version, and StockTool starts again when it is done."
+                                        : L"Download it and restart StockTool now? Only StockTool.exe is replaced; "
+                                          L"stocktool.cfg is left as it is.");
+    if (MessageBoxW(hwnd_, ask.c_str(), L"Check for updates", MB_YESNO | MB_ICONQUESTION) != IDYES) {
+        SetStatus(L"Not updated.");
+        return;
+    }
+    SetStatus(L"Downloading StockTool " + version + L"...");
+    if (updateThread_.joinable()) { updateThread_.join(); }   // the check posted its result just before it ended
+    updateBusy_ = true;
+    updateCancel_ = false;
+    HWND h = hwnd_;
+    const update::Release release = r->release;
+    updateThread_ = std::thread([this, h, release, installed] {
+        auto s = std::make_unique<UpdateResult>();
+        s->staged = true;
+        s->release = release;
+        s->ok = updater::Stage(release, installed, updateCancel_, s->newExe, s->error);
+        UpdateResult* p = s.release();
+        if (!PostMessageW(h, WM_APP_UPDATE, 0, reinterpret_cast<LPARAM>(p))) { delete p; }   // window gone
+        updateBusy_ = false;
+    });
+}
+
 int App::Run() {
     assert(hwnd_ != nullptr);
     MSG msg{};
@@ -395,6 +514,10 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         if (wp == kRefreshTimer)    { OnTimer(); }
         else if (wp == kWatchTimer) { OnWatchConfig(); }
+        else if (wp == kCleanUpTimer) {
+            KillTimer(hwnd_, kCleanUpTimer);
+            if (!updateBusy_.load()) { updater::CleanUp(updater::IsInstalledCopy()); }
+        }
         return 0;
     case WM_MOUSEMOVE:    OnMouseMove(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), (wp & MK_LBUTTON) != 0); return 0;
     case WM_MOUSELEAVE:   OnMouseLeave(); return 0;
@@ -436,6 +559,7 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_BENCH_READY:   OnBenchReady(static_cast<size_t>(lp)); return 0;
     case WM_APP_BACKOFF:       OnBackoff(static_cast<size_t>(wp)); return 0;
     case WM_APP_WEEKLY_CLOSED: SyncViewMenu(); return 0;
+    case WM_APP_UPDATE:        OnUpdateResult(lp); return 0;
     default: break;
     }
     return DefWindowProcW(hwnd_, msg, wp, lp);
@@ -484,6 +608,8 @@ void App::OnCreate() {
     RequestBench();
     SetTimer(hwnd_, kRefreshTimer, cfg_.refreshSeconds * 1000u, nullptr);
     if (!dataFolder_.empty()) { SetTimer(hwnd_, kWatchTimer, kWatchMs, nullptr); }
+    updater::CleanUp(updater::IsInstalledCopy());   // what an update left, if anything
+    SetTimer(hwnd_, kCleanUpTimer, kCleanUpAfterMs, nullptr);
     RememberConfigStamp();
     SetStatus(startupNote_.empty()
                   ? L"Loading " + std::to_wstring(cfg_.stockCount) + L" symbols from " + cfg_.path
@@ -493,6 +619,8 @@ void App::OnCreate() {
 void App::OnDestroy() {
     KillTimer(hwnd_, kRefreshTimer);
     KillTimer(hwnd_, kWatchTimer);
+    KillTimer(hwnd_, kCleanUpTimer);
+    StopUpdateThread();
     fetcher_.Stop();
     if (trayAdded_) {
         Shell_NotifyIconW(NIM_DELETE, &tray_);
@@ -2068,6 +2196,7 @@ void App::OnCommand(int id, UINT code) {
     case IDM_TRAY_EXIT:
     case IDM_EXIT:      PostMessageW(hwnd_, WM_CLOSE, 0, 0); break;
     case IDM_HELP:      ShowHelpWindow(hInst_, hwnd_, theme_->dark); break;
+    case IDM_CHECKUPDATE: CheckForUpdates(); break;
     case IDM_ABOUT: {
         const std::wstring text = std::wstring(L"StockTool ") + kVersionText +
             L"\n\nWin32 C++ stock watch list and charts.\nData: Yahoo Finance (unofficial endpoints).\n\n"
